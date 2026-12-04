@@ -22,6 +22,7 @@ button:disabled { cursor: default; opacity: .55; }
 .map { background: #dce8ec; }
 .pin, .pin-face { border-radius: 50%; }
 .pin-face { display: grid; align-content: center; justify-items: center; width: 100%; height: 100%; border: 2px solid #fff; background: var(--stop-color); box-shadow: 0 1px 4px #14283b66; color: #fff; white-space: nowrap; font: 700 12px/14px system-ui; text-shadow: 0 1px 2px #0008; pointer-events: none; }
+.stop-pin .pin-face { background: color-mix(in srgb, var(--stop-color) 74%, transparent); }
 .volunteer-pin { display: grid; place-items: center; }
 .volunteer-pin .pin-face { width: 12px; height: 12px; }
 .volunteer-pin.selected .pin-face { outline: 2px solid #14283b; }

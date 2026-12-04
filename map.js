@@ -124,6 +124,8 @@ function renderMap(stops, driveTimes) {
   const map = L.map(panel.querySelector(".map"), {
     zoomSnap: 0.25, maxZoom: 19, scrollWheelZoom: false
   }).setView([33.7, -117.9], 10);
+  const volunteerPane = map.createPane("volunteerMarkers");
+  volunteerPane.style.zIndex = "610";
   try {
     L.maplibreGL({ style: new URL("./basemap-with-cities.json", document.baseURI).href }).addTo(map);
     map.attributionControl.addAttribution(
@@ -192,7 +194,7 @@ function renderMap(stops, driveTimes) {
         popupAnchor: [offset, -radius]
       });
       const marker = L.marker([first.lat, first.lon], {
-        icon, title: names, alt: names, zIndexOffset: isVolunteer ? 1000 : 0
+        icon, title: names, alt: names, pane: isVolunteer ? "volunteerMarkers" : "markerPane"
       }).addTo(map).bindPopup(popup, { maxHeight: Math.max(80, map.getSize().y - 95) });
       marker.getElement().setAttribute("aria-label", names);
       bounds.extend(marker.getLatLng());
