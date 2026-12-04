@@ -1,0 +1,29 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: #f2f5f8; color: #14283b; font: 16px/1.5 system-ui, sans-serif; }
+h1, h2, p { margin: 0; }
+h1 { margin-bottom: 1rem; font-size: 1.55rem; }
+h2 { font-size: 1rem; }
+button, input { font: inherit; padding: .35rem .65rem; border: 1px solid #a9bccd; border-radius: 7px; }
+button { background: #fff; color: #123756; cursor: pointer; }
+button:disabled { cursor: default; opacity: .55; }
+:focus-visible { outline: 3px solid #b55416; outline-offset: 2px; }
+.unlock { max-width: 460px; margin: 1.5rem auto; padding: 1.5rem; background: #fff; border: 1px solid #d5dfe8; border-radius: 14px; }
+.unlock label { display: block; margin-bottom: .35rem; }
+.unlock-controls { display: flex; gap: .5rem; }
+.unlock input { min-width: 0; flex: 1; }
+.unlock button[type=submit] { background: #14283b; color: #fff; }
+#unlock-status:not(:empty) { margin-top: .75rem; }
+#map-content { display: grid; height: 100vh; height: 100dvh; grid-template-rows: repeat(2, minmax(0, 1fr)); }
+.map-panel { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.map-panel + .map-panel { border-top: 1px solid #a9bccd; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; padding: .4rem clamp(.6rem, 2vw, 1.25rem); background: #fff; }
+.map-status { color: #37516a; font-size: .875rem; }
+.reset { margin-left: auto; font-size: .875rem; }
+.map { background: #dce8ec; }
+.pin, .pin-face { border-radius: 50%; }
+.pin-face { display: grid; align-content: center; justify-items: center; width: 100%; height: 100%; border: 2px solid #fff; background: var(--stop-color); box-shadow: 0 1px 4px #14283b66; color: #fff; white-space: nowrap; font: 700 12px/14px system-ui; text-shadow: 0 1px 2px #0008; pointer-events: none; }
+.pin.selected { box-shadow: 0 0 0 3px #14283b; }
+.leaflet-popup-content { font: 15px/1.45 system-ui; }
+.leaflet-popup-content strong { display: block; }
+.leaflet-popup-content p { margin: .35rem 0 0; }

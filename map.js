@@ -1,0 +1,272 @@
+const form = document.querySelector("#unlock-form");
+const passcodeInput = document.querySelector("#passcode");
+const status = document.querySelector("#unlock-status");
+const retry = document.querySelector("#unlock-retry");
+const openButton = form.querySelector("button");
+const rpcBase = "https://fgomaujsdblpzxhnnqrg.supabase.co/rest/v1/rpc/";
+const publishableKey = "sb_publishable_JOUqLZDnfGu_yCa6k6FVDQ_AYwpr72i";
+const storageKey = "serenade-browser-token";
+
+function rememberedToken() {
+  try {
+    return localStorage.getItem(storageKey);
+  } catch {
+    return null;
+  }
+}
+
+function rememberToken(token) {
+  try {
+    if (token) localStorage.setItem(storageKey, token);
+    else localStorage.removeItem(storageKey);
+  } catch {
+    // The map still works in browsers that block local storage.
+  }
+}
+
+async function requestMap(operation, credentials) {
+  const response = await fetch(rpcBase + operation, {
+    method: "POST",
+    headers: { apikey: publishableKey, "Content-Type": "application/json" },
+    body: JSON.stringify(credentials),
+    cache: "no-store",
+    credentials: "omit"
+  });
+  if (!response.ok) throw new Error("Map service unavailable");
+  return response.json();
+}
+
+function openMap(data, token) {
+  document.querySelector("#map-content").hidden = false;
+  renderMap("#stops-panel", data.stops, { driveTimes: data.driveTimes, showNames: true });
+  document.querySelector("#unlock").hidden = true;
+  document.querySelector("#stops-panel .reset").focus();
+  loadVolunteers(token);
+}
+
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  openButton.disabled = true;
+  status.textContent = "Checking passcode…";
+  try {
+    const result = await requestMap("unlock_serenade_map", { passcode: passcodeInput.value });
+    if (result.status !== "ok") {
+      status.textContent = result.status === "limited"
+        ? "Too many attempts. Try again in five minutes."
+        : "That passcode is incorrect.";
+      passcodeInput.select();
+      return;
+    }
+    passcodeInput.value = "";
+    if (result.token) rememberToken(result.token);
+    openMap(result.data, result.token);
+  } catch {
+    document.querySelector("#map-content").hidden = true;
+    status.textContent = "The map could not load. Try again.";
+  } finally {
+    openButton.disabled = false;
+  }
+});
+
+async function restoreMap() {
+  const token = rememberedToken();
+  if (!token) return;
+
+  form.hidden = true;
+  status.textContent = "Opening the map…";
+  try {
+    const result = await requestMap("resume_serenade_map", { browser_token: token });
+    if (result.status === "ok") {
+      openMap(result.data, token);
+      return;
+    }
+    rememberToken(null);
+    form.hidden = false;
+    status.textContent = "";
+  } catch {
+    document.querySelector("#map-content").hidden = true;
+    status.textContent = "The map could not load.";
+    retry.hidden = false;
+  }
+}
+
+retry.addEventListener("click", () => location.reload());
+
+
+async function loadVolunteers(token) {
+  const hint = document.querySelector("#volunteers-panel .map-status");
+  hint.textContent = "Loading volunteer locations…";
+  let result;
+  try {
+    result = await requestMap("serenade_volunteer_locations", { browser_token: token });
+    if (result.status !== "ok") throw new Error("Volunteer map unavailable");
+  } catch {
+    hint.textContent = "Volunteer locations could not load.";
+    renderMap("#volunteers-panel", []);
+    return;
+  }
+
+  const mapped = result.volunteers.length;
+  hint.textContent = mapped === result.total
+    ? `${mapped} of ${result.total} volunteers mapped`
+    : `${mapped} of ${result.total} volunteers mapped · ${result.total - mapped} awaiting a verified location`;
+  renderMap("#volunteers-panel", result.volunteers);
+}
+
+function renderMap(panelSelector, stops, { driveTimes, showNames = false } = {}) {
+  const panel = document.querySelector(panelSelector);
+  const hint = panel.querySelector(".map-status");
+  const reset = panel.querySelector(".reset");
+  if (!window.L) {
+    hint.textContent = "The street map could not load.";
+    return;
+  }
+
+  const map = L.map(panel.querySelector(".map"), {
+    zoomSnap: 0.25, maxZoom: 19, scrollWheelZoom: false
+  }).setView([33.7, -117.9], 10);
+  try {
+    L.maplibreGL({ style: new URL("./basemap-with-cities.json", document.baseURI).href }).addTo(map);
+    map.attributionControl.addAttribution(
+      '<a href="https://openfreemap.org/">OpenFreeMap</a> · <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>'
+    );
+  } catch {
+    hint.textContent += (hint.textContent ? " · " : "") + "Street layer unavailable";
+  }
+
+  const pinColors = [
+    "#1966a6", "#a34224", "#08745f", "#753daf", "#a53064", "#576c19",
+    "#4051a5", "#9a5b00", "#09718a", "#9b3037", "#536578", "#703d26"
+  ];
+  const groupedStops = new Map();
+  stops.forEach((stop, index) => {
+    const key = [stop.lat, stop.lon].join(",");
+    if (!groupedStops.has(key)) groupedStops.set(key, { entries: [], index });
+    groupedStops.get(key).entries.push(stop);
+  });
+
+  let previous = null;
+  const bounds = L.latLngBounds([]);
+  const canvas = showNames ? document.createElement("canvas").getContext("2d") : null;
+  function measureLabel(name, fontSize = 12) {
+    if (!canvas) return name.length * fontSize * 0.67;
+    canvas.font = "700 " + fontSize + "px system-ui";
+    return canvas.measureText(name).width;
+  }
+  const maxCircle = stopCircleDiameter(["Rubin"], measureLabel);
+
+  let colorIndex = 0;
+  for (const { entries, index } of groupedStops.values()) {
+    const first = entries[0];
+    const names = entries.map(stop => stop.label).join(" / ");
+    const label = document.createElement("strong");
+    label.textContent = names;
+    const popup = document.createElement("div");
+    popup.append(label, document.createTextNode(first.address));
+
+    const face = document.createElement("span");
+    face.className = "pin-face";
+    face.style.setProperty("--stop-color", pinColors[colorIndex++ % pinColors.length]);
+    let diameter = 20;
+    if (showNames) {
+      const layout = fitStopCircle(entries.map(stop => stop.bubbleName || stop.label), measureLabel, maxCircle);
+      diameter = layout.diameter;
+      face.style.fontSize = layout.fontSize + "px";
+      face.style.lineHeight = layout.lineHeight + "px";
+      for (const name of layout.lines) {
+        const line = document.createElement("span");
+        line.textContent = name;
+        face.append(line);
+      }
+    }
+
+    const radius = diameter / 2;
+    const icon = L.divIcon({
+      className: "pin",
+      html: face,
+      iconSize: [diameter, diameter],
+      iconAnchor: [radius, radius],
+      popupAnchor: [0, -radius]
+    });
+    const marker = L.marker([first.lat, first.lon], { icon, title: names, alt: names })
+      .addTo(map)
+      .bindPopup(popup, { maxHeight: Math.max(80, map.getSize().y - 95) });
+    marker.getElement().setAttribute("aria-label", names);
+    bounds.extend(marker.getLatLng());
+
+    const time = document.createElement("p");
+    if (driveTimes) popup.append(time);
+    marker.on("popupopen", () => {
+      marker.getElement().classList.add("selected");
+      if (!driveTimes) return;
+      const minutes = previous === null ? null : driveTimes[previous]?.[index];
+      time.textContent = minutes == null
+        ? "Select another stop to see the drive time."
+        : "Estimated drive from " + stops[previous].label + ": " + minutes + " min";
+      previous = index;
+    });
+    marker.on("popupclose", () => marker.getElement().classList.remove("selected"));
+  }
+
+  if (!bounds.isValid()) return;
+  function fitAll() {
+    const { x, y } = map.getSize();
+    map.fitBounds(bounds, {
+      padding: [Math.min(55, x / 6), Math.min(45, y / 5)],
+      maxZoom: 14,
+      animate: false
+    });
+  }
+  reset.disabled = false;
+  reset.addEventListener("click", () => {
+    previous = null;
+    map.closePopup();
+    fitAll();
+  });
+  map.on("resize", fitAll);
+  fitAll();
+}
+function stopCircleDiameter(names, measure) {
+  const width = Math.max(...names.map(name => measure(name)));
+  const height = names.length * 14;
+  return Math.max(32, 2 * Math.ceil(Math.hypot(width + 10, height + 8) / 2));
+}
+
+function wrapStopName(name, maxWidth, measure) {
+  const lines = [];
+  let line = "";
+  for (const character of name) {
+    if (line && measure(line + character) > maxWidth) {
+      lines.push(line);
+      line = "";
+    }
+    line += character;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+function fitStopCircle(names, measure, maxCircle) {
+  const naturalSize = stopCircleDiameter(names, measure);
+  if (naturalSize <= maxCircle) {
+    return { diameter: naturalSize, lines: names, fontSize: 12, lineHeight: 14 };
+  }
+
+  const diameter = maxCircle;
+  const innerDiameter = diameter - 6;
+  for (let fontSize = 12; fontSize >= 7; fontSize--) {
+    const textWidth = text => measure(text, fontSize);
+    const lineHeight = fontSize;
+    for (let maxLines = names.length; maxLines * lineHeight < innerDiameter; maxLines++) {
+      const maxWidth = Math.sqrt(innerDiameter ** 2 - (maxLines * lineHeight) ** 2);
+      const lines = names.flatMap(name => wrapStopName(name, maxWidth, textWidth));
+      if (lines.length <= maxLines && lines.every(line => textWidth(line) <= maxWidth)) {
+        return { diameter, lines, fontSize, lineHeight };
+      }
+    }
+  }
+
+  return { diameter, lines: names, fontSize: 7, lineHeight: 7 };
+}
+
+restoreMap();
