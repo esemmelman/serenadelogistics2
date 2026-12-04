@@ -38,10 +38,10 @@ async function requestMap(operation, credentials) {
 
 function openMap(data, token) {
   document.querySelector("#map-content").hidden = false;
-  renderMap("#stops-panel", data.stops, { driveTimes: data.driveTimes, showNames: true });
+  const addVolunteers = renderMap(data.stops, data.driveTimes);
   document.querySelector("#unlock").hidden = true;
   document.querySelector("#stops-panel .reset").focus();
-  loadVolunteers(token);
+  if (addVolunteers) loadVolunteers(token, addVolunteers);
 }
 
 form.addEventListener("submit", async event => {
@@ -93,8 +93,8 @@ async function restoreMap() {
 retry.addEventListener("click", () => location.reload());
 
 
-async function loadVolunteers(token) {
-  const hint = document.querySelector("#volunteers-panel .map-status");
+async function loadVolunteers(token, addVolunteers) {
+  const hint = document.querySelector("#stops-panel .map-status");
   hint.textContent = "Loading volunteer locations…";
   let result;
   try {
@@ -102,7 +102,6 @@ async function loadVolunteers(token) {
     if (result.status !== "ok") throw new Error("Volunteer map unavailable");
   } catch {
     hint.textContent = "Volunteer locations could not load.";
-    renderMap("#volunteers-panel", []);
     return;
   }
 
@@ -110,11 +109,11 @@ async function loadVolunteers(token) {
   hint.textContent = mapped === result.total
     ? `${mapped} of ${result.total} volunteers mapped`
     : `${mapped} of ${result.total} volunteers mapped · ${result.total - mapped} awaiting a verified location`;
-  renderMap("#volunteers-panel", result.volunteers);
+  addVolunteers(result.volunteers);
 }
 
-function renderMap(panelSelector, stops, { driveTimes, showNames = false } = {}) {
-  const panel = document.querySelector(panelSelector);
+function renderMap(stops, driveTimes) {
+  const panel = document.querySelector("#stops-panel");
   const hint = panel.querySelector(".map-status");
   const reset = panel.querySelector(".reset");
   if (!window.L) {
@@ -138,16 +137,10 @@ function renderMap(panelSelector, stops, { driveTimes, showNames = false } = {})
     "#1966a6", "#a34224", "#08745f", "#753daf", "#a53064", "#576c19",
     "#4051a5", "#9a5b00", "#09718a", "#9b3037", "#536578", "#703d26"
   ];
-  const groupedStops = new Map();
-  stops.forEach((stop, index) => {
-    const key = [stop.lat, stop.lon].join(",");
-    if (!groupedStops.has(key)) groupedStops.set(key, { entries: [], index });
-    groupedStops.get(key).entries.push(stop);
-  });
-
   let previous = null;
   const bounds = L.latLngBounds([]);
-  const canvas = showNames ? document.createElement("canvas").getContext("2d") : null;
+  const stopRadii = new Map();
+  const canvas = document.createElement("canvas").getContext("2d");
   function measureLabel(name, fontSize = 12) {
     if (!canvas) return name.length * fontSize * 0.67;
     canvas.font = "700 " + fontSize + "px system-ui";
@@ -155,61 +148,74 @@ function renderMap(panelSelector, stops, { driveTimes, showNames = false } = {})
   }
   const maxCircle = stopCircleDiameter(["Rubin"], measureLabel);
 
-  let colorIndex = 0;
-  for (const { entries, index } of groupedStops.values()) {
-    const first = entries[0];
-    const names = entries.map(stop => stop.label).join(" / ");
-    const label = document.createElement("strong");
-    label.textContent = names;
-    const popup = document.createElement("div");
-    popup.append(label, document.createTextNode(first.address));
+  function addLocations(locations, isVolunteer = false) {
+    const groups = new Map();
+    locations.forEach((location, index) => {
+      const key = [location.lat, location.lon].join(",");
+      if (!groups.has(key)) groups.set(key, { entries: [], index });
+      groups.get(key).entries.push(location);
+    });
 
-    const face = document.createElement("span");
-    face.className = "pin-face";
-    face.style.setProperty("--stop-color", pinColors[colorIndex++ % pinColors.length]);
-    let diameter = 20;
-    if (showNames) {
-      const layout = fitStopCircle(entries.map(stop => stop.bubbleName || stop.label), measureLabel, maxCircle);
-      diameter = layout.diameter;
-      face.style.fontSize = layout.fontSize + "px";
-      face.style.lineHeight = layout.lineHeight + "px";
-      for (const name of layout.lines) {
-        const line = document.createElement("span");
-        line.textContent = name;
-        face.append(line);
+    let colorIndex = 0;
+    for (const [key, { entries, index }] of groups) {
+      const first = entries[0];
+      const names = entries.map(location => location.label).join(" / ");
+      const label = document.createElement("strong");
+      label.textContent = names;
+      const popup = document.createElement("div");
+      popup.append(label, document.createTextNode(first.address));
+
+      const face = document.createElement("span");
+      face.className = "pin-face";
+      face.style.setProperty("--stop-color", isVolunteer ? "#6637a4" : pinColors[colorIndex++ % pinColors.length]);
+      let diameter = 24;
+      if (!isVolunteer) {
+        const layout = fitStopCircle(entries.map(stop => stop.bubbleName || stop.label), measureLabel, maxCircle);
+        diameter = layout.diameter;
+        stopRadii.set(key, diameter / 2);
+        face.style.fontSize = layout.fontSize + "px";
+        face.style.lineHeight = layout.lineHeight + "px";
+        for (const name of layout.lines) {
+          const line = document.createElement("span");
+          line.textContent = name;
+          face.append(line);
+        }
       }
+
+      const radius = diameter / 2;
+      const offset = isVolunteer && stopRadii.has(key) ? stopRadii.get(key) + radius + 2 : 0;
+      const icon = L.divIcon({
+        className: isVolunteer ? "pin volunteer-pin" : "pin stop-pin",
+        html: face,
+        iconSize: [diameter, diameter],
+        iconAnchor: [radius - offset, radius],
+        popupAnchor: [offset, -radius]
+      });
+      const marker = L.marker([first.lat, first.lon], {
+        icon, title: names, alt: names, zIndexOffset: isVolunteer ? 1000 : 0
+      }).addTo(map).bindPopup(popup, { maxHeight: Math.max(80, map.getSize().y - 95) });
+      marker.getElement().setAttribute("aria-label", names);
+      bounds.extend(marker.getLatLng());
+
+      const time = document.createElement("p");
+      const showsDriveTime = !isVolunteer && driveTimes;
+      if (showsDriveTime) popup.append(time);
+      marker.on("popupopen", () => {
+        marker.getElement().classList.add("selected");
+        if (!showsDriveTime) return;
+        const minutes = previous === null ? null : driveTimes[previous]?.[index];
+        time.textContent = minutes == null
+          ? "Select another stop to see the drive time."
+          : "Estimated drive from " + stops[previous].label + ": " + minutes + " min";
+        previous = index;
+      });
+      marker.on("popupclose", () => marker.getElement().classList.remove("selected"));
     }
-
-    const radius = diameter / 2;
-    const icon = L.divIcon({
-      className: "pin",
-      html: face,
-      iconSize: [diameter, diameter],
-      iconAnchor: [radius, radius],
-      popupAnchor: [0, -radius]
-    });
-    const marker = L.marker([first.lat, first.lon], { icon, title: names, alt: names })
-      .addTo(map)
-      .bindPopup(popup, { maxHeight: Math.max(80, map.getSize().y - 95) });
-    marker.getElement().setAttribute("aria-label", names);
-    bounds.extend(marker.getLatLng());
-
-    const time = document.createElement("p");
-    if (driveTimes) popup.append(time);
-    marker.on("popupopen", () => {
-      marker.getElement().classList.add("selected");
-      if (!driveTimes) return;
-      const minutes = previous === null ? null : driveTimes[previous]?.[index];
-      time.textContent = minutes == null
-        ? "Select another stop to see the drive time."
-        : "Estimated drive from " + stops[previous].label + ": " + minutes + " min";
-      previous = index;
-    });
-    marker.on("popupclose", () => marker.getElement().classList.remove("selected"));
+    reset.disabled = !bounds.isValid();
   }
 
-  if (!bounds.isValid()) return;
   function fitAll() {
+    if (!bounds.isValid()) return;
     const { x, y } = map.getSize();
     map.fitBounds(bounds, {
       padding: [Math.min(55, x / 6), Math.min(45, y / 5)],
@@ -217,14 +223,18 @@ function renderMap(panelSelector, stops, { driveTimes, showNames = false } = {})
       animate: false
     });
   }
-  reset.disabled = false;
   reset.addEventListener("click", () => {
     previous = null;
     map.closePopup();
     fitAll();
   });
   map.on("resize", fitAll);
+  addLocations(stops);
   fitAll();
+  return volunteers => {
+    addLocations(volunteers, true);
+    if (!map.getPane("popupPane").hasChildNodes()) fitAll();
+  };
 }
 function stopCircleDiameter(names, measure) {
   const width = Math.max(...names.map(name => measure(name)));

@@ -9,8 +9,8 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <script defer src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
-<link rel="stylesheet" href="./style.css">
-<script defer src="./map.js"></script>
+<link rel="stylesheet" href="./style.css?v=combined-map">
+<script defer src="./map.js?v=combined-map"></script>
 </head>
 <body>
 <main>
@@ -20,7 +20,7 @@
       <label for="passcode">Map passcode</label>
       <div class="unlock-controls">
         <input id="passcode" type="password" required maxlength="72" autocomplete="current-password">
-        <button type="submit">Open maps</button>
+        <button type="submit">Open map</button>
       </div>
     </form>
     <p id="unlock-status" role="status"></p>
@@ -29,19 +29,11 @@
   <div id="map-content" hidden>
     <section class="map-panel" id="stops-panel" aria-labelledby="stops-title">
       <div class="toolbar">
-        <h2 id="stops-title">Serenade stops</h2>
+        <h2 id="stops-title">Serenade map</h2>
         <p class="map-status" role="status"></p>
         <button class="reset" type="button" disabled>Show all</button>
       </div>
       <div class="map" id="stops-map"></div>
-    </section>
-    <section class="map-panel" id="volunteers-panel" aria-labelledby="volunteers-title">
-      <div class="toolbar">
-        <h2 id="volunteers-title">Serenaders</h2>
-        <p class="map-status" role="status"></p>
-        <button class="reset" type="button" disabled>Show all</button>
-      </div>
-      <div class="map" id="volunteers-map"></div>
     </section>
   </div>
 </main>
