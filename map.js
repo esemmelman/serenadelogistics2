@@ -135,11 +135,45 @@ function renderMap(stops, driveTimes) {
     hint.textContent += (hint.textContent ? " · " : "") + "Street layer unavailable";
   }
 
+  map.attributionControl.addAttribution(
+    '<a href="https://routing.openstreetmap.de/about.html">OSRM routing</a> · <a href="https://www.openstreetmap.org/fixthemap">Fix the map</a>'
+  );
+
   const pinColors = [
     "#1966a6", "#a34224", "#08745f", "#753daf", "#a53064", "#576c19",
     "#4051a5", "#9a5b00", "#09718a", "#9b3037", "#536578", "#703d26"
   ];
   let previous = null;
+  let nextRouteRequest = 0;
+  const routeMinutes = new Map();
+
+  async function estimateDrive(from, to, isCurrent) {
+    const savedMinutes = !from.isVolunteer && !to.isVolunteer
+      ? driveTimes?.[from.index]?.[to.index]
+      : null;
+    if (savedMinutes != null) return savedMinutes;
+    if (from.lat === to.lat && from.lon === to.lon) return 0;
+
+    const waypoint = point => [point.lon.toFixed(3), point.lat.toFixed(3)].join(",");
+    const route = [waypoint(from), waypoint(to)].join(";");
+    while (Date.now() < nextRouteRequest && isCurrent()) {
+      await new Promise(resolve => setTimeout(resolve, nextRouteRequest - Date.now()));
+    }
+    if (!isCurrent()) return null;
+    if (routeMinutes.has(route)) return routeMinutes.get(route);
+    nextRouteRequest = Date.now() + 1000;
+    const response = await fetch(
+      "https://routing.openstreetmap.de/routed-car/route/v1/driving/" + route + "?overview=false",
+      { credentials: "omit", signal: AbortSignal.timeout(8000) }
+    );
+    if (!response.ok) throw new Error("Routing service unavailable");
+    const result = await response.json();
+    const seconds = result.routes?.[0]?.duration;
+    if (!Number.isFinite(seconds) || seconds < 0) throw new Error("No driving route");
+    const minutes = Math.max(1, Math.round(seconds / 60));
+    routeMinutes.set(route, minutes);
+    return minutes;
+  }
   const bounds = L.latLngBounds([]);
   const stopRadii = new Map();
   const canvas = document.createElement("canvas").getContext("2d");
@@ -200,16 +234,27 @@ function renderMap(stops, driveTimes) {
       bounds.extend(marker.getLatLng());
 
       const time = document.createElement("p");
-      const showsDriveTime = !isVolunteer && driveTimes;
-      if (showsDriveTime) popup.append(time);
-      marker.on("popupopen", () => {
+      time.setAttribute("aria-live", "polite");
+      popup.append(time);
+      const current = { ...first, index, isVolunteer };
+      let selection = 0;
+      marker.on("popupopen", async () => {
         marker.getElement().classList.add("selected");
-        if (!showsDriveTime) return;
-        const minutes = previous === null ? null : driveTimes[previous]?.[index];
-        time.textContent = minutes == null
-          ? "Select another stop to see the drive time."
-          : "Estimated drive from " + stops[previous].label + ": " + minutes + " min";
-        previous = index;
+        const origin = previous;
+        previous = current;
+        const request = ++selection;
+        if (!origin) {
+          time.textContent = "Select another marker to see the drive time.";
+          return;
+        }
+        const isCurrent = () => selection === request && marker.isPopupOpen();
+        time.textContent = "Calculating drive time from " + origin.label + "…";
+        try {
+          const minutes = await estimateDrive(origin, current, isCurrent);
+          if (isCurrent()) time.textContent = "Estimated drive from " + origin.label + ": " + minutes + " min";
+        } catch {
+          if (isCurrent()) time.textContent = "Drive time from " + origin.label + " is unavailable.";
+        }
       });
       marker.on("popupclose", () => marker.getElement().classList.remove("selected"));
     }
